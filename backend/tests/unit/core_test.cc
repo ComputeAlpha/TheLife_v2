@@ -7,6 +7,7 @@
 #include "core/crypto.h"
 #include "core/ids.h"
 #include "core/json.h"
+#include "core/markdown.h"
 
 using namespace thelife;
 
@@ -106,4 +107,52 @@ TEST(Ids, UuidV7IsStrictlyIncreasingWithinOneMillisecond) {
     ASSERT_EQ(next[14], '7');
     prev = next;
   }
+}
+
+// ------------------------------------------------------------------------------------- Markdown for channels
+
+using thelife::markdown::toPlainText;
+using thelife::markdown::toTelegramHtml;
+
+TEST(Markdown, TelegramHtmlInlineSpans) {
+  // The dogfood bug: "**xyz**" reached Telegram with its asterisks.
+  EXPECT_EQ(toTelegramHtml("Logged: **Rust course**, 45 min"), "Logged: <b>Rust course</b>, 45 min");
+  EXPECT_EQ(toTelegramHtml("__bold__ *it* _it_ ~~gone~~"), "<b>bold</b> <i>it</i> <i>it</i> <s>gone</s>");
+  EXPECT_EQ(toTelegramHtml("run `a < b && c`"), "run <code>a &lt; b &amp;&amp; c</code>");
+  EXPECT_EQ(toTelegramHtml("**bold *and italic***"), "<b>bold <i>and italic</i></b>");
+  // Telegram forbids code inside bold or links: shown as text there.
+  EXPECT_EQ(toTelegramHtml("**see `x`**"), "<b>see x</b>");
+  EXPECT_EQ(toTelegramHtml("[Docs](https://ex.com/a?b=1&c=\"2\")"),
+            "<a href=\"https://ex.com/a?b=1&amp;c=&quot;2&quot;\">Docs</a>");
+  EXPECT_EQ(toTelegramHtml("[local](javascript:alert(1))"), "local");  // only web links become links
+}
+
+TEST(Markdown, LiteralsStayLiteral) {
+  EXPECT_EQ(toTelegramHtml("2 * 3 * 4 and a lone ** here"), "2 * 3 * 4 and a lone ** here");
+  EXPECT_EQ(toTelegramHtml("tasks_complete_occurrence and snake_case_name"), "tasks_complete_occurrence and snake_case_name");
+  EXPECT_EQ(toTelegramHtml("1 < 2 > 0 & done"), "1 &lt; 2 &gt; 0 &amp; done");
+  EXPECT_EQ(toTelegramHtml("\\*not italic\\*"), "*not italic*");
+  EXPECT_EQ(toTelegramHtml("unclosed **bold"), "unclosed **bold");
+  EXPECT_EQ(toTelegramHtml("Привет **мир** 👋"), "Привет <b>мир</b> 👋");
+  EXPECT_EQ(toTelegramHtml(""), "");
+}
+
+TEST(Markdown, TelegramHtmlBlocks) {
+  EXPECT_EQ(toTelegramHtml("## Today\n- **Gym** 1h\n  - legs\n* [x] read\n1. one"),
+            "<b>Today</b>\n• <b>Gym</b> 1h\n  • legs\n☑ read\n1. one");
+  EXPECT_EQ(toTelegramHtml("```cpp\nint a = b<c>;\n```\nafter"),
+            "<pre><code class=\"language-cpp\">int a = b&lt;c&gt;;</code></pre>\nafter");
+  EXPECT_EQ(toTelegramHtml("```\n**raw**\n```"), "<pre>**raw**</pre>");
+  EXPECT_EQ(toTelegramHtml("> quoted **x**\n> more"), "<blockquote>quoted <b>x</b>\nmore</blockquote>");
+  EXPECT_EQ(toTelegramHtml("| Task | Min |\n|---|---:|\n| Read | 30 |"), "<b>Task | Min</b>\nRead | 30");
+  EXPECT_EQ(toTelegramHtml("a\n\n---\n\nb"), "a\n\n──────────\n\nb");
+  // A span may wrap a line inside one paragraph, never across paragraphs.
+  EXPECT_EQ(toTelegramHtml("**two\nlines**"), "<b>two\nlines</b>");
+  EXPECT_EQ(toTelegramHtml("**one\n\ntwo**"), "**one\n\ntwo**");
+}
+
+TEST(Markdown, PlainTextDropsMarkers) {
+  EXPECT_EQ(toPlainText("Logged: **Rust**, _45 min_ `x<y`"), "Logged: Rust, 45 min x<y");
+  EXPECT_EQ(toPlainText("# Plan\n- see [docs](https://ex.com)"), "Plan\n• see docs (https://ex.com)");
+  EXPECT_EQ(toPlainText("```\ncode\n```"), "code");
 }

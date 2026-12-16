@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <string_view>
 #include <thread>
+#include <utility>
 
 #include "agent/runner.h"
 #include "agent/store.h"
@@ -15,6 +17,7 @@
 #include "core/errors.h"
 #include "core/ids.h"
 #include "core/json.h"
+#include "core/markdown.h"
 #include "db/telegram_store.h"
 #include "jobs/worker.h"
 #include "llm/transport.h"
@@ -44,9 +47,10 @@ const std::shared_ptr<llm::Transport>& transport() {
 // Never logged: the token is part of the URL.
 std::string methodUrl(const std::string& method) { return apiBase + "/bot" + token + "/" + method; }
 
-Json::Value callBlocking(const std::string& method, const Json::Value& body, int timeoutSec) {
+Json::Value callBlocking(const std::string& method, const Json::Value& body, int timeoutSec, int* status = nullptr) {
   const auto r = transport()->post(methodUrl(method), {{"Content-Type", "application/json"}}, json::compact(body),
                                    timeoutSec, timeoutSec, {});
+  if (status) *status = r.status;
   Json::Value v;
   try {
     v = json::parse(r.body.empty() ? "{}" : r.body);
@@ -60,8 +64,43 @@ Json::Value callBlocking(const std::string& method, const Json::Value& body, int
   return v["result"];
 }
 
-Task<Json::Value> call(std::string method, Json::Value body) {
-  co_return co_await runBlockingOn(pool(), [m = std::move(method), b = std::move(body)] { return callBlocking(m, b, 20); });
+Task<Json::Value> call(std::string method, Json::Value body, int* status = nullptr) {
+  co_return co_await runBlockingOn(pool(), [m = std::move(method), b = std::move(body), status] {
+    return callBlocking(m, b, 20, status);
+  });
+}
+
+bool fenceLine(std::string_view line) {
+  while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+  return line.rfind("```", 0) == 0;
+}
+
+// The next part of a long Markdown text (at most ~4000 bytes, on a line break where possible). A code block cut in
+// two is closed at the end of this part and reopened in the rest, so each part renders on its own.
+std::string takePart(std::string& text) {
+  if (text.size() <= 4000) return std::exchange(text, {});
+  auto cut = text.rfind('\n', 4000);
+  if (cut == std::string::npos || cut < 2000) {
+    cut = 4000;
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;  // not inside a character
+  } else {
+    ++cut;  // keep the line break with its line
+  }
+  std::string part = text.substr(0, cut);
+  text.erase(0, cut);
+  bool open = false;
+  for (size_t b = 0; b < part.size();) {
+    const auto e = part.find('\n', b);
+    if (fenceLine(std::string_view(part).substr(b, e == std::string::npos ? std::string::npos : e - b))) open = !open;
+    if (e == std::string::npos) break;
+    b = e + 1;
+  }
+  if (open) {
+    if (!part.empty() && part.back() != '\n') part += '\n';
+    part += "```";
+    text.insert(0, "```\n");
+  }
+  return part;
 }
 
 std::string trim(const std::string& s) {
@@ -336,26 +375,25 @@ drogon::Task<std::optional<int64_t>> chatOf(db::TenantTx& tx, const std::string&
 drogon::Task<std::optional<int64_t>> send(int64_t chatId, std::string text, Json::Value markup) {
   if (!enabled()) co_return std::nullopt;
   std::optional<int64_t> last;
-  // Telegram allows 4096 characters per message; split on line breaks where possible.
+  // Telegram allows 4096 characters per message (counted after the markup is parsed): split the Markdown first.
   while (!text.empty()) {
-    std::string part = text;
-    if (part.size() > 4000) {
-      auto cut = text.rfind('\n', 4000);
-      if (cut == std::string::npos || cut < 2000) {
-        cut = 4000;
-        while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;  // not inside a character
-      } else {
-        ++cut;  // keep the line break with its line
-      }
-      part = text.substr(0, cut);
-    }
-    text.erase(0, part.size());
+    const std::string part = takePart(text);
+    if (part.find_first_not_of(" \t\r\n") == std::string::npos) continue;  // Telegram rejects empty text
     Json::Value b;
     b["chat_id"] = static_cast<Json::Int64>(chatId);
-    b["text"] = part;
+    b["text"] = markdown::toTelegramHtml(part);
+    b["parse_mode"] = "HTML";
     b["link_preview_options"]["is_disabled"] = true;
     if (text.empty() && !markup.isNull()) b["reply_markup"] = markup;
-    const auto r = co_await call("sendMessage", b);
+    int status = 0;
+    auto r = co_await call("sendMessage", b, &status);
+    if (r.isNull() && status == 400) {
+      // Markup Telegram would not take ("can't parse entities"): the same part as plain text, never lost.
+      LOG_WARN << "telegram: formatted message rejected; sending it as plain text";
+      b.removeMember("parse_mode");
+      b["text"] = markdown::toPlainText(part);
+      r = co_await call("sendMessage", b);
+    }
     if (r.isNull()) co_return std::nullopt;
     last = r["message_id"].asInt64();
   }

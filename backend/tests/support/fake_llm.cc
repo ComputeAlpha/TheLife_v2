@@ -103,10 +103,11 @@ Json::Value FakeTelegram::calls(const std::string& method) const {
   return out;
 }
 
-void FakeTelegram::failNext(const std::string& method, int count) {
+void FakeTelegram::failNext(const std::string& method, int count, int status) {
   Json::Value b;
   b["method"] = method;
   b["count"] = count;
+  b["status"] = status;
   sendJson("POST", root() + "/_fake/fail", b);
 }
 

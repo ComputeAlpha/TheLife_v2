@@ -81,6 +81,7 @@ add_library(thelife_core STATIC
   src/core/json.cc
   src/core/blocking.cc
   src/core/recurrence.cc
+  src/core/markdown.cc
   src/db/database.cc
   src/db/tenant_tx.cc
   src/db/llm_store.cc

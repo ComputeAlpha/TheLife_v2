@@ -94,7 +94,7 @@ Every provider error is classified into exactly one class. The classification us
 | `Transient` | 5xx, connection reset, timeout | Retry 3× with full-jitter backoff (1 s → 20 s), then fail the call |
 | `RateLimited` | 429 with short `Retry-After`, or "too many requests" | Wait `Retry-After` (≤ 60 s) for interactive work; reschedule background work |
 | `Unclassified` | any non-2xx not matching a known pattern | Fail the call; **fixture-capture mode** stores the redacted body on first sight, so a real weekly-limit body becomes a test fixture the first time it occurs |
-| `QuotaExhausted{scope, resets_at}` | 429/402/403 with a body matching a usage-limit pattern (hourly / session / **weekly**) | Provider state change (§3.4). Never retried blindly |
+| `QuotaExhausted{scope, resets_at}` | Any error status (the local Ollama daemon may relay a cloud limit as 5xx) with a body matching a usage-limit pattern (hourly / session / **weekly**), or 402. "Rate limit exceeded" alone is `RateLimited`, not a quota | Provider state change (§3.4). Never retried blindly |
 | `ContextTooLong` | 400 + context-length message | ContextBuilder compacts (§6.3) and retries once |
 | `AuthFailed` | 401/403 without a quota pattern | Provider → `disabled`, alert the admin, no retries |
 | `BadRequest` | other 4xx | Fail, log the request shape (not content) |
@@ -108,7 +108,7 @@ healthy ──QuotaExhausted(weekly)──► exhausted(resets_at) ──resets_
                                                          └─(probe fails)──► exhausted(next estimate)
 healthy ──AuthFailed──► disabled (manual)
 ```
-- `resets_at` comes from the error body or headers if the provider includes it; otherwise from the configured reset rule **weekly, Monday 00:00 in the tenant's timezone** (the provider resets "Sunday 11:59 PM+ / Monday morning"), with an hourly probe from then on. One cheap 1-token request checks whether the quota is back.
+- `resets_at` comes from the error body or headers if the provider includes it; otherwise, for a limit that says **weekly**, from the configured reset rule **weekly, Monday 00:00 in the tenant's timezone** (the provider resets "Sunday 11:59 PM+ / Monday morning"), with an hourly probe from then on. Any other limit (hourly, the 5-hour session window, daily, or no scope in the message) is probed again after an hour, never assumed weekly. Quota bodies, like unclassified ones, are captured once each in fixture mode (`THELIFE_LLM_FIXTURE_DIR`, on in `deploy/compose.yml`). One cheap 1-token request checks whether the quota is back.
 - State is stored in `provider_state` (survives restarts) and exposed at `GET /api/v1/system/llm-status` for the UIs.
 
 **Behaviour while the primary is `exhausted` ("manual mode", like v1):**

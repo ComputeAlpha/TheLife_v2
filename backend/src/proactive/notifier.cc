@@ -37,8 +37,13 @@ drogon::Task<Gate> gate(db::TenantTx& tx, const std::string& userId, bool urgent
 
 drogon::Task<std::string> notify(db::TenantTx& tx, const Notice& n) {
   const auto id = ids::newUuidV7();
-  std::string title = n.title.substr(0, 80);
-  std::string body = n.body.size() > 400 ? n.body.substr(0, 397) + "..." : n.body;
+  // Cut on a character boundary: half of a multi-byte character is invalid UTF-8, which Postgres rejects.
+  const auto cut = [](const std::string& s, size_t len) {
+    while (len > 0 && len < s.size() && (static_cast<unsigned char>(s[len]) & 0xC0) == 0x80) --len;
+    return s.substr(0, len);
+  };
+  std::string title = cut(n.title, 80);
+  std::string body = n.body.size() > 400 ? cut(n.body, 397) + "..." : n.body;
   std::vector<std::optional<std::string>> params{
       id, tx.tenantId(), n.userId, n.kind, n.urgency, title, body, n.action, n.refType, n.refId, n.conversationId,
       n.messageId, n.proactive ? "true" : "false"};

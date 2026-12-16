@@ -12,6 +12,7 @@
 #include "core/errors.h"
 #include "core/ids.h"
 #include "core/json.h"
+#include "core/markdown.h"
 #include "llm/classifier.h"
 #include "llm/gateway.h"
 #include "db/job_store.h"
@@ -193,7 +194,7 @@ drogon::Task<void> markFailed(const TurnRequest& r, const std::string& why) {
   co_await finishTurn(r, r.turnId, "failed", why, 0, 0, "");
 }
 
-// Telegram-channel turns answer in the chat (agent_lld.md §7.2): plain text; an approval gets its buttons.
+// Telegram-channel turns answer in the chat (agent_lld.md §7.2): Markdown rendered by telegram::send; an approval gets its buttons.
 drogon::Task<void> toTelegram(const TurnRequest& r, std::string text, std::string approvalId = {}) {
   if (r.channel != "telegram" || !telegram::enabled()) co_return;
   std::optional<int64_t> chat;
@@ -659,7 +660,7 @@ drogon::Task<void> agentLoop(const TurnRequest& r, TurnState& st) {
         n.kind = "agent." + r.triggerKind;
         n.urgency = st.urgent ? "critical" : "normal";
         n.title = "TheLife";
-        n.body = resp.content;
+        n.body = markdown::toPlainText(resp.content);  // desktop notifications show text, not Markdown
         n.conversationId = st.conversationId;
         n.messageId = assistantId;
         n.proactive = true;

@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"update_id": body["update_id"]})
         if self.path == "/_fake/fail":
             with cond:
-                fail[body["method"]] = int(body.get("count", 1))
+                fail[body["method"]] = (int(body.get("count", 1)), int(body.get("status", 500)))
             return self.send_json(200, {})
         if self.path == "/_fake/reset":
             with cond:
@@ -93,9 +93,12 @@ class Handler(BaseHTTPRequestHandler):
                     cond.wait(max(0.0, deadline - time.time()))
         with cond:
             calls.append({"method": method, "body": body})
-            if fail.get(method, 0) > 0:
-                fail[method] -= 1
-                return self.send_json(500, {"ok": False, "error_code": 500, "description": "Internal"})
+            left, status = fail.get(method, (0, 500))
+            if left > 0:
+                fail[method] = (left - 1, status)
+                # 400 is what Telegram answers for markup it cannot parse.
+                desc = "Bad Request: can't parse entities" if status == 400 else "Internal"
+                return self.send_json(status, {"ok": False, "error_code": status, "description": desc})
             counter["message"] += 1
             mid = counter["message"]
         if method in ("sendMessage", "editMessageText"):
