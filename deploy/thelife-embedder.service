@@ -7,7 +7,9 @@ After=default.target
 
 [Service]
 Environment=LD_LIBRARY_PATH=%h/.local/lib/thelife/embedder:/usr/local/cuda-12.8/lib64
-ExecStart=%h/.local/lib/thelife/embedder/thelife-embedder \
+# GPU preference in nvidia-smi order: the TITAN V (1) when present, else the only GPU (0). The launcher picks.
+Environment=THELIFE_EMBEDDER_GPUS=1,0
+ExecStart=%h/.local/lib/thelife/embedder/thelife-embedder-gpu.sh \
   --model %h/.local/share/thelife/models/bge-m3-fp16/model.onnx \
   --spm %h/.local/share/thelife/models/sentencepiece.bpe.model \
   --socket %h/.local/state/thelife/run/embedder.sock

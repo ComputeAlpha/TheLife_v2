@@ -66,7 +66,7 @@ class FakeTelegram {
   int64_t callback(int64_t chatId, const std::string& data, int64_t messageId = 1);
   Json::Value calls() const;                            // [{method, body}]
   Json::Value calls(const std::string& method) const;   // bodies of one method
-  void failNext(const std::string& method, int count = 1);
+  void failNext(const std::string& method, int count = 1, int status = 500);
 
  private:
   std::string root() const { return "http://127.0.0.1:" + std::to_string(port_); }

@@ -110,11 +110,12 @@ class LlmError : public std::runtime_error {
         detail(std::move(what)) {}
   ErrorClass cls;
   int status;
-  std::string detail;                        // safe to log: never contains request or response content
+  std::string detail;                        // safe to log: never request content; for QuotaExhausted, the
+                                             // provider's own error message (≤ 160 chars, it names the limit)
   std::optional<int> retryAfterSec;
   std::string quotaScope;                    // hourly | session | daily | weekly | unknown (QuotaExhausted)
   std::optional<Clock::time_point> resetsAt; // QuotaExhausted, ProviderUnavailable while exhausted
-  std::string rawBody;  // Unclassified only, bounded: for fixture-capture mode, never logged
+  std::string rawBody;  // Unclassified and QuotaExhausted, bounded: for fixture-capture mode, never logged
   bool outOfTokens = false;  // InvalidOutput: max_tokens reached while still reasoning (no text, no tool call)
 };
 

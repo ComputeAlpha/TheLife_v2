@@ -137,7 +137,7 @@ cmd_install_embedder() {
   local src_model="${THELIFE_EMBED_MODEL_DIR:-spikes/embed/models/bge-m3-fp16}"
   local src_spm="${THELIFE_EMBED_SPM:-spikes/embed/models/bge-m3/onnx/sentencepiece.bpe.model}"
   mkdir -p "$lib" "$models/bge-m3-fp16" "$UNIT_DIR"
-  install -m755 "$bin" "$lib/"
+  install -m755 "$bin" deploy/thelife-embedder-gpu.sh "$lib/"
   cp -P "$ort"/libonnxruntime.so* "$ort"/libonnxruntime_providers_shared.so "$ort"/libonnxruntime_providers_cuda.so "$lib/"
   [[ -f "$models/bge-m3-fp16/model.onnx.data" ]] || cp "$src_model"/model.onnx "$src_model"/model.onnx.data "$models/bge-m3-fp16/"
   [[ -f "$models/sentencepiece.bpe.model" ]] || cp "$src_spm" "$models/"

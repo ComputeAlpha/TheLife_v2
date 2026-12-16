@@ -15,6 +15,10 @@ Postgres volume, port and encryption key, so tests and dev resets never touch re
 
 The embedder runs on the host because Docker here has no GPU runtime. The backend reaches it through
 `~/.local/state/thelife/run/embedder.sock`. When the embedder is down, retrieval falls back to keyword search.
+It runs on GPU 1 (the TITAN V) when the machine has two GPUs, leaving GPU 0 (the 3080 Ti) for other work, and on
+GPU 0 when there is only one (`deploy/thelife-embedder-gpu.sh`, numbering as in `nvidia-smi`). To change it:
+`systemctl --user edit thelife-embedder`, add `Environment=THELIFE_EMBEDDER_GPUS=0` under `[Service]`, restart.
+Keep it on CUDA 12.x: CUDA 13 no longer supports Volta.
 
 ## Files
 

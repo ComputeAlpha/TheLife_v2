@@ -196,6 +196,29 @@ TEST_F(Telegram, LinkingByCodeAndOnlyLinkedPrivateChatsAreServed) {
   EXPECT_TRUE(fake->requests().empty());  // nothing reached the model
 }
 
+// The agent writes Markdown; Telegram gets HTML (parse_mode), and plain text if it rejects the markup.
+TEST_F(Telegram, MarkdownRepliesAreSentAsHtmlWithPlainFallback) {
+  link();
+  fake->script(J(R"([{"content":"Logged: **40 min** gym <3"}, {"content":"Logged: **20 min** walk"}])"));
+  auto before = sent().size();
+  tg->message(chat, "did 40 min gym");
+  ASSERT_TRUE(waitSent(before + 1));
+  settle();
+  EXPECT_EQ(sent().back(), "Logged: <b>40 min</b> gym &lt;3");
+  auto calls = tg->calls("sendMessage");
+  EXPECT_EQ(calls[calls.size() - 1]["parse_mode"].asString(), "HTML");
+
+  tg->failNext("sendMessage", 1, 400);
+  before = sent().size();
+  tg->message(chat, "walked 20 min");
+  ASSERT_TRUE(waitSent(before + 2));  // the rejected HTML attempt, then the plain one
+  settle();
+  calls = tg->calls("sendMessage");
+  const auto last = calls[calls.size() - 1];
+  EXPECT_EQ(last["text"].asString(), "Logged: 20 min walk");
+  EXPECT_FALSE(last.isMember("parse_mode"));
+}
+
 TEST_F(Telegram, MessagesRunTurnsOnTheTelegramChannelAndRepliesGoToTheChat) {
   link();
   fake->script(J(R"([{"content":"Logged: 40 min gym."}])"));

@@ -98,6 +98,25 @@ TEST(LlmClassifier, EveryClass) {
   EXPECT_FALSE(odd.rawBody.empty());  // kept for fixture capture
 }
 
+// The local Ollama daemon relays cloud limits; the wording decides, whatever the status.
+TEST(LlmClassifier, UsageLimitsAnyStatusAndThrottlesAreNotQuota) {
+  auto relayed = classify(http(500, R"({"error":{"message":"you've reached your session usage limit, please wait or upgrade to continue","type":"api_error"}})"), t0);
+  EXPECT_EQ(relayed.cls, ErrorClass::QuotaExhausted);  // not Transient: no retries, provider marked exhausted
+  EXPECT_EQ(relayed.quotaScope, "session");
+  EXPECT_NE(relayed.detail.find("session usage limit"), std::string::npos);  // the provider's words, for the logs
+  EXPECT_FALSE(relayed.rawBody.empty());                                     // captured once in fixture mode
+
+  auto plainText = classify(http(502, "weekly usage limit reached"), t0);
+  EXPECT_EQ(plainText.cls, ErrorClass::QuotaExhausted);
+  EXPECT_EQ(plainText.quotaScope, "weekly");
+  EXPECT_EQ(classify(http(400, R"({"error":"you have reached your usage limit"})"), t0).cls, ErrorClass::QuotaExhausted);
+  EXPECT_EQ(classify(http(429, R"({"error":"limit reached, upgrade for higher limits"})"), t0).quotaScope, "unknown");
+
+  // A throttle is not a quota.
+  EXPECT_EQ(classify(http(429, R"({"error":{"message":"rate limit exceeded"}})"), t0).cls, ErrorClass::RateLimited);
+  EXPECT_EQ(classify(http(503, R"({"error":{"message":"rate_limit reached, retry later"}})"), t0).cls, ErrorClass::Transient);
+}
+
 TEST(LlmClassifier, Rfc3339RoundTrip) {
   EXPECT_EQ(toRfc3339(t0), "2026-11-13T09:36:40Z");
   EXPECT_EQ(parseRfc3339("2026-11-13T15:06:40+05:30"), t0);
@@ -420,6 +439,24 @@ TEST(LlmGateway, FailedProbeWaitsAnotherHour) {
   EXPECT_EQ(f.errorOf(f.req(), &e), ErrorClass::ProviderUnavailable);
   EXPECT_EQ(*e.resetsAt, f.now + 1h);
   EXPECT_EQ(f.gw->status()[0].state, "exhausted");
+}
+
+// A limit that does not say "weekly" (Ollama's 5-hour session limit, or no hint at all) is probed hourly instead of
+// keeping the assistant offline until the weekly reset.
+TEST(LlmGateway, SessionOrUnknownQuotaProbesHourlyNotWeekly) {
+  for (const std::string scope : {"session", "unknown", ""}) {
+    Fixture f;
+    f.primary->steps = {fail(ErrorClass::QuotaExhausted, std::nullopt, scope)};
+    LlmError e(ErrorClass::Unclassified, "");
+    EXPECT_EQ(f.errorOf(f.req(), &e), ErrorClass::ProviderUnavailable) << scope;
+    ASSERT_TRUE(e.resetsAt) << scope;
+    EXPECT_EQ(*e.resetsAt, t0 + 1h) << scope;
+    EXPECT_EQ(f.gw->status()[0].state, "exhausted") << scope;
+    f.now = t0 + 1h + 1s;
+    f.primary->steps = {ok("ok"), ok("back")};
+    EXPECT_EQ(f.gw->completeBlocking(f.req()).content, "back") << scope;
+    EXPECT_EQ(f.gw->status()[0].state, "healthy") << scope;
+  }
 }
 
 TEST(LlmGateway, ProviderResetHintWinsOverWeeklyRule) {

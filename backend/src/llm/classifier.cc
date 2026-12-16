@@ -127,11 +127,17 @@ std::string toRfc3339(Clock::time_point t) {
 
 namespace {
 
-const std::regex& quotaPattern() {
-  static const std::regex re(
-      R"(usage limit|weekly limit|hourly limit|daily limit|session limit|quota|limit (has been )?(reached|exceeded)|exceeded your|out of credits|insufficient credits|upgrade (your )?(plan|subscription))",
+// Plan quota wording. The cloud limit body was never captured (spikes/llm/REPORT.md) and the local Ollama daemon
+// may relay it with any status, so the wording decides, not the status. "Rate limit exceeded" alone is a short
+// throttle, not a quota: the generic "limit reached/exceeded" phrases count only without "rate limit".
+bool quotaWording(const std::string& text) {
+  static const std::regex strong(
+      R"(usage limit|weekly limit|hourly limit|daily limit|session limit|quota|out of credits|insufficient credits|upgrade (your )?(plan|subscription)|upgrade for (higher|more))",
       std::regex::icase);
-  return re;
+  static const std::regex weak(R"(limit (has been )?(reached|exceeded)|exceeded your|reached your)", std::regex::icase);
+  static const std::regex rate(R"(rate[ _-]?limit)", std::regex::icase);
+  if (std::regex_search(text, strong)) return true;
+  return std::regex_search(text, weak) && !std::regex_search(text, rate);
 }
 
 std::string quotaScopeOf(const std::string& text) {
@@ -165,10 +171,14 @@ LlmError classify(const HttpResult& r, Clock::time_point now) {
   };
   const std::string where = "HTTP " + std::to_string(r.status) + (body.type.empty() ? "" : " " + body.type);
 
-  const bool quota = std::regex_search(text, quotaPattern()) || r.status == 402;
-  if (quota && (r.status == 429 || r.status == 402 || r.status == 403)) {
-    auto e = with(LlmError(ErrorClass::QuotaExhausted, where, r.status));
+  // Any error status: a limit relayed as 500/502 must not be retried as transient on every call.
+  if (r.status == 402 || quotaWording(text)) {
+    // The provider's own words (bounded) go into the detail: they say which limit, and never hold user content.
+    std::string said = body.message.substr(0, 160);
+    for (auto& ch : said) if (ch == '\n' || ch == '\r') ch = ' ';
+    auto e = with(LlmError(ErrorClass::QuotaExhausted, said.empty() ? where : where + ": " + said, r.status));
     e.quotaScope = quotaScopeOf(text);
+    e.rawBody = r.body.substr(0, 64 * 1024);  // fixture-capture mode keeps the first one of each kind
     for (const char* key : {"resets_at", "reset_at", "reset_time"}) {
       const auto& v = body.json.isObject() && body.json["error"].isObject() ? body.json["error"][key] : body.json[key];
       if (v.isString()) {

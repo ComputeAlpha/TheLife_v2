@@ -189,12 +189,12 @@ void Gateway::captureFixture(const LlmError& e) const {
     std::filesystem::create_directories(cfg_.fixtureDir);
     const auto stamp = std::chrono::duration_cast<std::chrono::seconds>(now().time_since_epoch()).count();
     const auto path = std::filesystem::path(cfg_.fixtureDir) /
-                      ("unclassified-" + std::to_string(e.status) + "-" + std::to_string(stamp) + ".json");
+                      (std::string(toString(e.cls)) + "-" + std::to_string(e.status) + "-" + std::to_string(stamp) + ".json");
     Json::Value v;
     v["status"] = e.status;
     v["body"] = e.rawBody;
     std::ofstream(path) << json::compact(v) << '\n';
-    LOG_WARN << "llm unclassified error body captured to " << path.string();
+    LOG_WARN << "llm " << toString(e.cls) << " error body captured to " << path.string();
   } catch (const std::exception& ex) {
     LOG_ERROR << "llm fixture capture failed: " << ex.what();
   }
@@ -240,7 +240,7 @@ LlmResponse Gateway::attempt(Slot& s, const LlmRequest& req, StreamSink* sink, i
         continue;
       }
       LOG_WARN << "llm " << req.purpose << " failed: " << e.what();
-      if (e.cls == ErrorClass::Unclassified) captureFixture(e);
+      if (e.cls == ErrorClass::Unclassified || e.cls == ErrorClass::QuotaExhausted) captureFixture(e);
       throw;
     }
   }
@@ -319,10 +319,13 @@ LlmResponse Gateway::completeBlocking(const LlmRequest& req, StreamSink* sink) {
         case ErrorClass::QuotaExhausted: {
           Clock::time_point until;
           if (e.resetsAt) until = *e.resetsAt;
-          else if (e.quotaScope == "weekly" || e.quotaScope == "unknown" || e.quotaScope.empty())
+          else if (e.quotaScope == "weekly")
             until = store_ ? store_->nextWeeklyReset(cfg_.weeklyReset, now()) : now() + std::chrono::hours(24 * 7);
+          // Hourly, session (5 h windows on Ollama Cloud), daily, or no hint: probe again in an hour. A failed probe
+          // costs one rejected request; assuming "weekly" for an unknown limit kept the assistant offline for days.
           else until = now() + std::chrono::hours(1);
-          setState(s, "exhausted", until, e.quotaScope.empty() ? "unknown" : e.quotaScope, "quota exhausted");
+          setState(s, "exhausted", until, e.quotaScope.empty() ? "unknown" : e.quotaScope,
+                   "quota exhausted (" + e.detail.substr(0, 200) + ")");
           resetsAt = until;
           quotaScope = s.status.quotaScope;
           last = e;

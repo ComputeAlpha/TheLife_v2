@@ -63,6 +63,9 @@ services:
       THELIFE_KEK_FILE: /run/secrets/thelife-kek
       THELIFE_EMBEDDER_SOCKET: /run/thelife/embedder.sock
       THELIFE_LOG_LEVEL: ${THELIFE_LOG_LEVEL:-info}
+      # Error bodies the classifier could not place, and quota-limit bodies, are kept here once each (never
+      # request content): how the real Ollama Cloud limit response becomes a test fixture.
+      THELIFE_LLM_FIXTURE_DIR: /run/thelife/llm-fixtures
       # Optional; empty turns the feature off. Only one backend may poll a bot token at a time.
       THELIFE_TELEGRAM_BOT_TOKEN: ${THELIFE_TELEGRAM_BOT_TOKEN:-}
       OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
